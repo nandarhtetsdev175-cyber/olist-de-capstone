@@ -1,0 +1,4 @@
+{
+  "euro": "RuntimeError: ReadTimeout",
+  "british_pound": "RuntimeError: ReadTimeout"
+}

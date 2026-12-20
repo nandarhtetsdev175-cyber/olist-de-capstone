@@ -228,3 +228,9 @@ __marimo__/
 # logs and Python cache
 *.log
 __pycache__/
+
+# Nandar personal scratch folders/files
+Nandar/
+nandar/
+Nandar_*
+NandarTestingetl.sql
