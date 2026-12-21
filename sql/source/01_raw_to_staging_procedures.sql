@@ -39,7 +39,8 @@ CREATE TABLE staging.products (
     weight_g             INT,
     length_cm            INT,
     height_cm            INT,
-    width_cm             INT
+    width_cm             INT,
+    photos_qty          INT
 );
 
 CREATE TABLE staging.orders (
