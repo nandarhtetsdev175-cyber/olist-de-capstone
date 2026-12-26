@@ -76,7 +76,7 @@ DIMS = {
             "seller_id": "TEXT", "zip_code_prefix": "TEXT", "city": "TEXT", "state": "TEXT",
         },
     },
-    "payment_type": {  # key is assigned by the pipeline, not by the database
+    "payment_type": {  
         "id": "payment_type",
         "cols": {"payment_type_key": "INT", "payment_type": "TEXT"},
     },
@@ -93,9 +93,7 @@ DIMS = {
 # payment_type and date keys are assigned by the pipeline itself
 IDENTITY_KEY_DIMS = {"customer", "product", "seller"}
 
-# id = fact grain (primary key), cols = dw column list,
-# lookups = dw.dim_<name> join column -> staging business id,
-# date_keys = columns that may hold UNKNOWN_DATE_KEY
+
 FACTS = {
     "order_items": {
         "id": ["order_id", "order_item_id"],
