@@ -1,7 +1,7 @@
 # olist-de-capstone
 # `olist_dw_dag.py` — Olist Star Schema with the TaskFlow API
 
-**Data Engineering Fundamentals · Module 6 · Week 11 · Day 2**
+
 
 An Airflow DAG that loads **5 dimensions** and **3 fact tables** for the Olist
 data warehouse. Dimensions run in parallel, then the facts run in parallel.
