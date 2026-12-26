@@ -221,6 +221,7 @@ __marimo__/
 
 # secrets
 .env
+.env.example
 .airflow.env
 *.parquet
 data/raw
