@@ -221,7 +221,11 @@ __marimo__/
 
 # secrets
 .env
+.airflow.env
 *.parquet
+data/raw
+*csv
+*json
 # virtual environment
 .venv/
 
