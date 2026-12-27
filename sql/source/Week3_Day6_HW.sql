@@ -78,7 +78,7 @@ left join category_translation ct  using(product_category_name)
 group by coalesce(ct.product_category_name_english ,p.product_category_name ,'unknown')
 order by total_revenue desc;
 
---Q.5 Group delivered orders by delivery speed: • Fast: 7 days or less from purchase to delivery. • Normal: 8 to 14 days. • Slow: 15 to 30 days. • Very slow: more than 30 days. How many orders fall into each group, and what percentage of the total is each?
+--Q.5 Group delivered orders by delivery speed:• Fast: 7 days or less from purchase to delivery.• Normal: 8 to 14 days.• Slow: 15 to 30 days.• Very slow: more than 30 days.How many orders fall into each group, and what percentage of the total is each?
 
 
 

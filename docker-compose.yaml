@@ -91,6 +91,11 @@ x-airflow-common:
       condition: service_healthy
 
 services:
+  mailpit:                    # space 2
+    image: axllent/mailpit    # space 4
+    ports:
+      - "1025:1025"
+      - "8025:8025"           # inbox UI (browser)
   postgres:
     image: postgres:16
     environment:
