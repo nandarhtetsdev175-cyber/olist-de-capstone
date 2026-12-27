@@ -1,0 +1,4 @@
+"order_id","order_item_id","product_id","seller_id","shipping_limit_date","price","freight_value"
+"new_order_0001",1,"1e9e8ef04dbcff4541ed26657ea517e5","3442f8959a84dea7ee197c632cb2df15","2019-01-20 00:00:00",199.90,18.50
+"new_order_0001",2,"3aa071139cb16b67ca9e5dea641aaa2f","d1b65fc7debc3361ea86b5f14c68d2e2","2019-01-20 00:00:00",49.50,9.90
+"new_order_0002",1,"96bd76ec8810374ed1b65e291975717f","ce3ad9de960102d0677a81f5d0bb7b2d","2019-01-21 00:00:00",599.00,0.00

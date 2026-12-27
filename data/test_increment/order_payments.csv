@@ -1,0 +1,4 @@
+"order_id","payment_sequential","payment_type","payment_installments","payment_value"
+"new_order_0001",1,"credit_card",3,249.40
+"new_order_0001",2,"voucher",1,0.00
+"new_order_0002",1,"boleto",1,599.00

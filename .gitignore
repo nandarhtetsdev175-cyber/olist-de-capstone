@@ -225,7 +225,6 @@ __marimo__/
 .airflow.env
 *.parquet
 data/raw
-*csv
 *json
 # virtual environment
 .venv/

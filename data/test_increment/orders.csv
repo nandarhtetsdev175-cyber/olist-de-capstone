@@ -1,0 +1,3 @@
+"order_id","customer_id","order_status","order_purchase_timestamp","order_approved_at","order_delivered_carrier_date","order_delivered_customer_date","order_estimated_delivery_date"
+"new_order_0001","06b8999e2fba1a1fbc88172c00ba8bc7","delivered","2019-01-15 10:30:00","2019-01-15 11:00:00","2019-01-16 08:00:00","2019-01-18 14:00:00","2019-01-25 00:00:00"
+"new_order_0002","18955e83d337fd6b2def6b18a428ac77","shipped","2019-01-16 09:00:00","2019-01-16 10:00:00","2019-01-17 09:00:00",,"2019-01-28 00:00:00"
