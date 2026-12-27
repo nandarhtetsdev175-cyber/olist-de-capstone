@@ -16,7 +16,7 @@ olist_capstone_dag.py · Capstone DAG: the ETL as gated Airflow tasks
   summarize      reads etl_log + quarantine for this run
   email_success  one email with those numbers
 
-Each task runs scripts/capstone/etl_pipeline.py --step <step> with the same {{ run_id }}:
+Each task runs scripts/etl_pipeline.py --step <step> with the same {{ run_id }}:
 the script turns it into one UUID, so etl_log / dq_results / quarantine
 of one DAG run line up, and the later tasks find the plan gate2_staging wrote.
 If a fact fails, clear only that task and finalize: staging is still there.

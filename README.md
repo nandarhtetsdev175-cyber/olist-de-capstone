@@ -1,165 +1,319 @@
-# olist-de-capstone
-# `olist_dw_dag.py` — Olist Star Schema with the TaskFlow API
+# Olist Data Pipeline (all tables)
 
-**Data Engineering Fundamentals · Module 6 · Week 11 · Day 2**
+An incremental ETL pipeline that loads all **8 files** of the [Olist Brazilian e-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) into a PostgreSQL star schema — **5 dimensions and 3 fact tables**. Transformations are written in Python (pandas), orchestrated by Apache Airflow, and protected by three data quality gates.
 
-An Airflow DAG that loads **5 dimensions** and **3 fact tables** for the Olist
-data warehouse. Dimensions run in parallel, then the facts run in parallel.
-Built from `simple_etl_dag.py` and extended with `fact_payments`,
-`fact_reviews`, and a `dim_payment_type` dimension.
+**Highlights**
 
-## Task flow
+- **Incremental:** only orders purchased after the last watermark are processed
+- **Quality gates:** bad files stop the run, and bad rows go to quarantine with a reason
+- **Parallel:** 5 dimension loads, then 3 fact loads, run side by side
+- **Safe to re-run:** running the pipeline twice does not create duplicates
+- **Traceable:** every run is recorded in log, check and quarantine tables under one `run_id`
+- **Alerts:** success and failure emails, with the failure reason included
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    C["check_tables"] --> E["extract"] --> T["transform"]
-    T --> D1["load_dim_customer"]
-    T --> D2["load_dim_product"]
-    T --> D3["load_dim_seller"]
-    T --> D4["load_dim_payment_type"]
-    T --> D5["load_dim_date"]
-    D1 & D2 & D3 & D4 & D5 --> F1["load_fact_order_items"]
-    D1 & D2 & D3 & D4 & D5 --> F2["load_fact_payments"]
-    D1 & D2 & D3 & D4 & D5 --> F3["load_fact_reviews"]
-    F1 & F2 & F3 --> K["check_load"]
+    CSV["8 Olist CSV files"] --> G1{"Gate 1: files"}
+    G1 --> T["Transform with pandas"]
+    T --> G2{"Gate 2: rows"}
+    G2 -->|good rows| STG[("staging")]
+    G2 -->|bad rows| Q[("quarantine")]
+    STG --> D["Load 5 dimensions"]
+    D --> F["Load 3 facts"]
+    F --> G3{"Gate 3: facts"}
+    G3 -->|pass| W["finalize: move watermark"]
+    G3 -->|fail| R["Rollback"]
 ```
 
-| Task | Layer | What it does |
-|---|---|---|
-| 0. `check_tables` | all | Verifies schemas, tables, columns, keys **before** touching data |
-| 1. `extract` | raw | Copies `raw.*` to `staging.airflow_*_raw`, unchanged, as TEXT |
-| 2. `transform` | staging | Cleans the data and shapes 5 dims + 3 facts |
-| 3. `load_dim_*` | dw | Loads the 5 dimensions, **in parallel** |
-| 4. `load_fact_*` | dw | Swaps business ids for surrogate keys, loads the 3 facts, **in parallel** |
-| 5. `check_load` | dw | Compares staging vs dw row counts and measure totals |
+The Airflow DAG `olist_capstone_etl` runs these tasks in order:
 
-## Star schema
+```
+gate1_raw → gate2_staging
+  → [ load_dim_customer, load_dim_product, load_dim_seller, load_dim_payment_type, load_dim_date ]
+  → [ load_fact_order_items, load_fact_payments, load_fact_reviews ]
+  → finalize → summarize → email_success
+```
 
-Dimensions:
-
-| Table | Business key | Surrogate key made by |
-|---|---|---|
-| `dw.dim_customer` | `customer_id` | database (IDENTITY) |
-| `dw.dim_product` | `product_id` | database (IDENTITY) |
-| `dw.dim_seller` | `seller_id` | database (IDENTITY) |
-| `dw.dim_payment_type` | `payment_type` | pipeline (1, 2, 3…) |
-| `dw.dim_date` | `date_key` | pipeline (`2018-01-31` → `20180131`) |
-
-Facts — the grain decisions:
-
-| Fact table | One row is | Unique key | Measure |
-|---|---|---|---|
-| `dw.fact_order_items` | One item in one order | `order_id`, `order_item_id` | `price`, `freight_value` |
-| `dw.fact_payments` | One payment for one order | `order_id`, `payment_sequential` | `payment_value` |
-| `dw.fact_reviews` | One review for one order | `review_id`, `order_id` | `review_score` |
-
-Grain choices, in my own words:
-
-- **`order_id` alone cannot be a fact key.** One order has many items and
-  many payments, so the item id and payment sequence are part of the key.
-- **`review_id` alone is not unique either.** The same review id appears for
-  more than one order, so the key is `review_id` + `order_id`.
-- **Payments and reviews have no `customer_id`.** Each fact joins `orders`
-  on `order_id` first, then looks up `customer_key` in `dim_customer`.
-- **`dim_payment_type` has no natural surrogate key** in the source, so the
-  pipeline assigns one (sorted, starting at 1).
-- **Missing dates point to a real row.** `date_key = -1` is an actual
-  member of `dim_date` ("no date yet"), so facts never need a NULL key.
-
-## How it works
-
-### `check_tables` — fail fast
-
-Before any data moves, it checks that `staging` exists, all `raw` and `dw`
-tables exist with the right columns, surrogate key columns are
-IDENTITY/SERIAL, and every business key has a PRIMARY KEY or UNIQUE
-constraint. Any problem raises `ValueError` — the DAG stops instead of
-loading into a broken schema.
-
-### `extract` — raw → staging, as-is
-
-Reads each `raw` table, casts every column to TEXT, and rebuilds
-`staging.airflow_<name>_raw` (DROP + CREATE + INSERT). Rebuild, not append —
-so a second run cannot create duplicates.
-
-### `transform` — clean and shape
-
-- Trims whitespace, converts empty strings to NULL.
-- Builds `dim_customer` / `dim_seller` (renamed columns, upper-case states).
-- Builds `dim_product` with the English category joined in.
-- Cleans `orders` once and shares the result with all three facts:
-  timestamps become dates, `date_key` ints are derived, duplicates drop.
-- Each fact INNER JOINs `orders` — rows without a valid order are dropped
-  and the count is logged.
-- Builds `dim_payment_type` from the distinct types found in the data.
-- Builds `dim_date` covering every day from the first order to the last
-  known date, **plus** the `date_key = -1` "no date" member.
-- Writes `staging.airflow_dim_*` and `staging.airflow_fact_*`.
-
-### `load_dim` / `load_fact` — staging → dw
-
-- `load_dim(name)` upserts into `dw.dim_<name>` with
-  `INSERT … ON CONFLICT DO UPDATE`. With `UPDATE_DIMS = False` only new
-  business keys are inserted — existing rows are never touched.
-- `load_fact(name)` merges each fact with `dw.dim_*` to swap business ids
-  for surrogate keys. If any row finds no key the task fails — no orphan
-  fact rows.
-- NULL date keys become `-1`, pointing at the "no date" member.
-
-### `check_load` — prove it worked
-
-For every fact: `COUNT(*)` and `SUM(measure)` in staging must equal the same
-values joined back in `dw`. A mismatch fails the run.
-
-## Rules followed
-
-- **TaskFlow API only** — every task is `@task`.
-- **No DataFrames between tasks** — all hand-off goes through staging
-  tables; tasks return small values like row counts.
-- **Safe to run twice** — staging is rebuilt, `dw` is upserted, so a second
-  run adds no duplicates.
-- **Checks raise errors** — `print` alone never decides success.
-- **No passwords in code** — everything goes through the `olist_dw`
-  Airflow connection.
-
-## Common mistakes avoided
-
-| Mistake | How this DAG avoids it |
+| Task | What it does |
 |---|---|
-| `review_id` alone as the fact key | Key is `review_id` + `order_id` |
-| `order_id` alone as the payment key | Key is `order_id` + `payment_sequential` |
-| Joining facts to each other on `order_id` | Facts never join each other — each joins `orders` and dims only |
-| Loading facts before dims finish | `dims >> fact` dependency: every fact waits for all 5 dims |
-| `list >> list` (`dims >> facts`) | Not allowed in Airflow — the `for fact in facts: dims >> fact` loop wires each pair |
+| `gate1_raw` | Checks the 8 CSV files. Loads no data |
+| `gate2_staging` | Transforms the new rows, checks them, and loads `staging` (transaction 1) |
+| `load_dim_*` (5 tasks) | Read `staging` and add new rows to one dimension each, in parallel (one transaction each) |
+| `load_fact_*` (3 tasks) | Read `staging` + dimension keys, load one fact each, Gate 3 checked, in parallel (one transaction each) |
+| `finalize` | All 3 facts green → moves the watermark (last transaction) |
+| `summarize` | Collects the loaded and quarantined row counts for this run |
+| `email_success` | Emails the summary |
 
-## Check the result
+Each Airflow task is a separate process, so DataFrames cannot be passed from one task to the next. `staging` is the hand-off between them.
 
-Run the DAG **twice** — counts must be identical after both runs:
+**Schedule:** every day at 10:00 (Asia/Yangon), one active run at a time, no catch-up.
 
-```sql
-SELECT 'fact_order_items' AS table_name, COUNT(*) FROM dw.fact_order_items
-UNION ALL SELECT 'fact_payments',    COUNT(*) FROM dw.fact_payments
-UNION ALL SELECT 'fact_reviews',     COUNT(*) FROM dw.fact_reviews;
+## Tech stack
+
+Python · pandas · psycopg2 · PostgreSQL · Apache Airflow 3 · Docker Compose · Mailpit (local email testing)
+
+## Project structure
+
+```
+.
+├── dags/
+│   └── olist_capstone_dag.py      # Airflow DAG
+├── scripts/
+│   ├── etl_pipeline.py
+├── data/
+│   ├── raw/                       # the 8 Olist CSV files (not committed)
+│   ├── corrupted/                 # bad files for testing the gates
+│   └── test_increment/            # tiny new-orders batch for the increment demo
+├── logs/                          # created automatically (not committed)
+├── docs/
+├── docker-compose.yaml
+├── .env                           # your settings (not committed)
+└── README.md
 ```
 
-Useful answers from the star schema:
+## Data model
+
+![Star schema: fact_order_items, fact_payments, fact_reviews linked to dim_customer, dim_product, dim_seller, dim_payment_type, dim_date](docs/ERDiagram.png)
+
+**Grains** (one row is):
+
+| Fact | One row is | Unique key | Measure |
+|---|---|---|---|
+| `dw.fact_order_items` | one item in one order | `order_id`, `order_item_id` | `price`, `freight_value` |
+| `dw.fact_payments` | one payment for one order | `order_id`, `payment_sequential` | `payment_value` |
+| `dw.fact_reviews` | one review for one order | `review_id`, `order_id` | `review_score` |
+
+- `dim_date` is used four times in the facts: purchase, delivered and estimated dates on items, plus purchase and review dates on payments and reviews.
+- `delivered_date_key = -1` means the order has not been delivered; `-1` is the "unknown / not yet" member of every dimension.
+- `customer_id` is different for every order. Use `customer_unique_id` to count real customers.
+- Payments and reviews have no `customer_id` — each fact joins `orders` on `order_id` to get it, then looks up `customer_key`.
+- `dim_customer`, `dim_product`, `dim_seller` use database IDENTITY keys; `dim_payment_type` and `dim_date` keys are assigned by the pipeline (`date_key` = YYYYMMDD smart key).
+
+## Data quality gates
+
+| Gate | Checks | If a check fails |
+|---|---|---|
+| **1. Files** | File exists, is not empty, has the required columns, and numeric columns are numeric | Stop |
+| **2. Keys** | IDs are unique and not null; dimension natural keys unique | Stop |
+| **2. Rows** | Price (0.01–10,000), freight and payment ranges, review score 1–5, valid status/type/dates; known customer, product and seller ids | Quarantine the row |
+| **2. Limit** | Bad rows are no more than 1% of the batch, or 10 rows, whichever is larger | Stop |
+| **3. Fact, before insert** | Row count and `SUM(measure)` match staging; no `-1` keys where not allowed | Stop and roll back |
+| **3. Fact, after insert** | Rows inserted = rows expected | Stop and roll back |
+
+When an order is quarantined, its items, payments **and** reviews are quarantined too.
+
+### Monitoring tables
+
+| Table | Contents |
+|---|---|
+| `staging.etl_control` | The current watermark (row `table_name = 'capstone_etl'`) |
+| `staging.etl_log` | One row per step: status, row counts, watermark and message |
+| `staging.dq_results` | The result of every quality check |
+| `staging.orders_quarantine`, `staging.order_items_quarantine`, `staging.order_payments_quarantine`, `staging.order_reviews_quarantine` | Rejected rows and the reason |
+
+Logs, check results and quarantined rows use a separate database connection, so they are kept even when a step rolls back.
+
+## Getting started
+
+### Prerequisites
+
+- Docker and Docker Compose
+- Python 3
+- A PostgreSQL database
+
+### 1. Clone the repository
+
+```bash
+git clone <your-repo-url>
+cd <your-repo-folder>
+```
+
+### 2. Download the data
+
+Download the dataset from [Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) and put these files in `data/raw/`:
+
+- `olist_orders_dataset.csv`
+- `olist_order_items_dataset.csv`
+- `olist_order_payments_dataset.csv`
+- `olist_order_reviews_dataset.csv`
+- `olist_customers_dataset.csv`
+- `olist_products_dataset.csv`
+- `olist_sellers_dataset.csv`
+- `product_category_name_translation.csv`
+
+### 3. Create the `.env` file
+
+```dotenv
+DB_HOST=
+DB_PORT=
+DB_NAME=
+DB_USER=your_user
+DB_PASSWORD=your_password
+DATA_DIR=data/raw
+```
+
+Never commit this file.
+
+### 4. Run without Airflow
+
+```bash
+pip install pandas psycopg2-binary python-dotenv
+python scripts/etl_pipeline.py
+```
+
+To run one step at a time, use the same `--run-id` for all of them:
+
+```bash
+python scripts/etl_pipeline.py --step gate1           --run-id demo1
+python scripts/etl_pipeline.py --step staging         --run-id demo1
+python scripts/etl_pipeline.py --step dim_customer    --run-id demo1   # ...all 5 dims
+python scripts/etl_pipeline.py --step fact_payments   --run-id demo1   # ...all 3 facts
+python scripts/etl_pipeline.py --step finalize        --run-id demo1
+```
+
+Exit code `0` means success and `1` means failure.
+
+### 5. Run with Airflow
+
+```bash
+docker compose up -d
+```
+
+The project folder must be mounted at `/opt/airflow/project`, and the Airflow image needs `pandas`, `psycopg2` and `python-dotenv`.
+
+In the Airflow UI, create two connections:
+
+| Connection ID | Type | Settings |
+|---|---|---|
+| `olist_dw` | Postgres | Host `host.docker.internal`, plus your port, database, user and password |
+| `smtp_default` | SMTP | Your mail server, for example Mailpit |
+
+Then unpause and trigger `olist_capstone_etl`. With Mailpit, read the emails at <http://localhost:8025>.
+
+Trigger-time params (optional):
+
+| Param | Effect |
+|---|---|
+| `items_file` | Replace the order_items CSV for this run (e.g. `data/corrupted/five_bad_prices.csv`) |
+| `test_dir` | Replace the 4 order-domain CSVs with the files in this folder (e.g. `data/test_increment`) |
+
+## Testing the increment
+
+`data/test_increment/` holds a tiny batch of NEW orders (January 2019 — after the Olist range) with their items, payments and reviews, using existing customer/product/seller ids so the lookups cannot fail.
+
+```bash
+python scripts/etl_pipeline.py \
+    --orders   data/test_increment/orders.csv \
+    --items    data/test_increment/order_items.csv \
+    --payments data/test_increment/order_payments.csv \
+    --reviews  data/test_increment/order_reviews.csv
+```
+
+In Airflow: trigger `olist_capstone_etl` with `test_dir = data/test_increment`.
+
+**Expected:** `INCREMENT: watermark <old> -> 2 new orders, 3 items, 3 payments, 2 reviews`, all tasks green, `dw.fact_*` gains exactly those rows, and `dim_date` extends to 2019-01-28. `new_order_0002` is shipped (no delivery date) so its `delivered_date_key` is `-1`.
+
+Run it again — the watermark already covers January 2019, so `nothing new after the watermark` and zero rows load: the increment + idempotency proof.
+
+
+
+**3. Check the result:**
 
 ```sql
--- 1. Payment type with the highest total value
-SELECT t.payment_type, SUM(p.payment_value) AS total
-FROM dw.fact_payments p
-JOIN dw.dim_payment_type t ON t.payment_type_key = p.payment_type_key
-GROUP BY t.payment_type ORDER BY total DESC;
+SELECT dq_reason, COUNT(*)
+FROM staging.order_items_quarantine
+WHERE run_id = (SELECT run_id FROM staging.etl_log ORDER BY finished_at DESC LIMIT 1)
+GROUP BY dq_reason;
+```
 
--- 2. Average review score per month
-SELECT d.year, d.month, d.month_name, AVG(r.review_score) AS avg_score
+## If a run fails
+
+1. Read the reason in the failure email or in `staging.etl_log`.
+2. Fix the cause.
+3. In Airflow, clear the failed task **and its downstream tasks**.
+
+If only a `load_dim_*` or `load_fact_*` task failed, the staging data is still there, so the CSV files are not read again, and `finalize` will not have moved the watermark. Re-run just that task and `finalize`.
+
+## Example analysis
+
+**Monthly revenue**
+
+```sql
+SELECT date_trunc('month', d.full_date)::date AS month,
+       SUM(f.price)                           AS revenue,
+       COUNT(DISTINCT f.order_id)             AS orders
+FROM dw.fact_order_items f
+JOIN dw.dim_date d ON d.date_key = f.purchase_date_key
+WHERE f.order_status NOT IN ('canceled', 'unavailable')
+GROUP BY 1
+ORDER BY 1;
+```
+
+**Payment type totals**
+
+```sql
+SELECT t.payment_type, COUNT(*) AS payments, SUM(p.payment_value) AS total
+FROM dw.fact_payments p
+JOIN dw.dim_payment_type t USING (payment_type_key)
+GROUP BY 1
+ORDER BY total DESC;
+```
+
+**Average review score per month**
+
+```sql
+SELECT d.year, d.month, ROUND(AVG(r.review_score), 2) AS avg_score
 FROM dw.fact_reviews r
 JOIN dw.dim_date d ON d.date_key = r.review_date_key
-GROUP BY d.year, d.month, d.month_name ORDER BY d.year, d.month;
-
--- 3. Five customer states with the lowest average review score
-SELECT c.state, AVG(r.review_score) AS avg_score
-FROM dw.fact_reviews r
-JOIN dw.dim_customer c ON c.customer_key = r.customer_key
-GROUP BY c.state ORDER BY avg_score LIMIT 5;
+GROUP BY 1, 2
+ORDER BY 1, 2;
 ```
+
+**Late delivery rate by customer state** (compares dates, not times)
+
+```sql
+SELECT c.state,
+       COUNT(DISTINCT f.order_id) AS delivered_orders,
+       ROUND(100.0 * COUNT(DISTINCT f.order_id)
+                     FILTER (WHERE dd.full_date > ed.full_date)
+             / COUNT(DISTINCT f.order_id), 1) AS late_pct
+FROM dw.fact_order_items f
+JOIN dw.dim_customer c ON c.customer_key = f.customer_key
+JOIN dw.dim_date dd    ON dd.date_key = f.delivered_date_key
+JOIN dw.dim_date ed    ON ed.date_key = f.estimated_date_key
+WHERE f.delivered_date_key <> -1
+  AND f.estimated_date_key <> -1
+GROUP BY c.state
+ORDER BY late_pct DESC;
+```
+
+## Design decisions
+
+- **The watermark moves last, in its own step.** The three facts run in parallel transactions, so `finalize` advances the watermark only after all three succeeded — a failed fact never skips data, and re-runs are safe because fact inserts use `ON CONFLICT DO NOTHING`.
+- **Orders drive the increment.** Items, payments and reviews follow their order: a row whose order is not yet in the batch waits for a later run.
+- **Dimensions load before the facts, in separate tasks.** The facts need their surrogate keys. If a fact load fails, the new dimension rows stay, and the next run skips them.
+- **Quarantine instead of stopping for every bad row.** A few typing errors should not block a whole load, but many errors usually mean the source is broken.
+- **The minimum limit is 10 bad rows.** In a small batch, 1% could be less than one row, so a single error would stop the run.
+- **No automatic retries.** A failed quality check would fail again with the same data.
+- **Shared `staging.*` names.** Same convention as the reference pipeline: evidence and working tables live in `staging` and are created `IF NOT EXISTS`; the watermark is a dedicated `etl_control` row (`table_name = 'capstone_etl'`), so it never interferes with other pipelines' control rows.
+
+## Known limitations
+
+- **Loaded rows are not updated.** Late changes to an order, payment or review are not reprocessed (insert-only facts and dimensions).
+- **Late data is missed.** A payment or review arriving after its order's watermark window is not loaded.
+- **Quarantined rows are not reloaded automatically.** The watermark moves past them, so they must be corrected and reprocessed.
+- **Invalid purchase dates are quarantined only on the first full load.** In later incremental runs, those orders are skipped without being recorded.
+- **`payment_type` values outside the known set are quarantined.** Extend `VALID_PAY_TYPES` in the script when new types appear.
+
+## Next steps
+
+- Record orders with an invalid purchase date on every run
+- Reprocess a recent window of orders to pick up late data and status changes
+- Add a process for reloading corrected quarantine rows
+- Add automated tests for the transformations and quality rules
+
+## Data source
+
+[Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce), published on Kaggle. See the dataset page for its licence.

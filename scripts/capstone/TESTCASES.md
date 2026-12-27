@@ -28,7 +28,7 @@ DELETE FROM staging.etl_control WHERE table_name = 'capstone_etl';
 ```
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc01
+python scripts/etl_pipeline.py --run-id tc01
 ```
 
 **Expected**
@@ -55,7 +55,7 @@ SELECT * FROM dw.dim_date WHERE date_key = -1;
 **Steps** — run the exact same command again:
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc02
+python scripts/etl_pipeline.py --run-id tc02
 ```
 
 **Expected**
@@ -73,7 +73,7 @@ python capstone/etl_pipeline.py --run-id tc02
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc03 \
+python scripts/etl_pipeline.py --run-id tc03 \
     --orders   data/test_increment/orders.csv \
     --items    data/test_increment/order_items.csv \
     --payments data/test_increment/order_payments.csv \
@@ -116,7 +116,7 @@ DELETE FROM staging.etl_control WHERE table_name = 'capstone_etl';
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc04 --items data/corrupted/renamed_column.csv
+python scripts/etl_pipeline.py --run-id tc04 --items data/corrupted/renamed_column.csv
 ```
 
 (`renamed_column.csv` has `item_price` instead of `price`.)
@@ -138,7 +138,7 @@ ORDER BY finished_at DESC LIMIT 2;   -- capstone_etl.gate1 FAILED, 'bad data: GA
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc05 --items data/corrupted/empty.csv
+python scripts/etl_pipeline.py --run-id tc05 --items data/corrupted/empty.csv
 ```
 
 **Expected** — `gate1` FAILS: `not_empty=1` → run stops at the first step.
@@ -150,7 +150,7 @@ python capstone/etl_pipeline.py --run-id tc05 --items data/corrupted/empty.csv
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc06 --items data/corrupted/duplicates.csv
+python scripts/etl_pipeline.py --run-id tc06 --items data/corrupted/duplicates.csv
 ```
 
 **Expected** — `staging` step FAILS at Gate 2:
@@ -172,7 +172,7 @@ WHERE status='FAILED' ORDER BY finished_at DESC LIMIT 1;
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc07 --items data/corrupted/five_bad_prices.csv
+python scripts/etl_pipeline.py --run-id tc07 --items data/corrupted/five_bad_prices.csv
 ```
 
 **Expected** — `five_bad_prices.csv` has 5 prices out of range (0.01–10,000):
@@ -204,7 +204,7 @@ DELETE FROM staging.etl_control WHERE table_name = 'capstone_etl';
 **Steps**
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc08 --items data/corrupted/unknown_orders.csv
+python scripts/etl_pipeline.py --run-id tc08 --items data/corrupted/unknown_orders.csv
 ```
 
 **Expected** — items whose `order_id` is not in the orders file:
@@ -232,7 +232,7 @@ ALTER TABLE dw.fact_payments RENAME TO fact_payments_bak;
 ```
 
 ```bash
-python capstone/etl_pipeline.py --run-id tc09 \
+python scripts/etl_pipeline.py --run-id tc09 \
     --orders data/test_increment/orders.csv --items data/test_increment/order_items.csv \
     --payments data/test_increment/order_payments.csv --reviews data/test_increment/order_reviews.csv
 ```
@@ -258,8 +258,8 @@ ALTER TABLE dw.fact_payments_bak RENAME TO fact_payments;
 ```
 
 ```bash
-python capstone/etl_pipeline.py --step fact_payments --run-id tc09
-python capstone/etl_pipeline.py --step finalize    --run-id tc09
+python scripts/etl_pipeline.py --step fact_payments --run-id tc09
+python scripts/etl_pipeline.py --step finalize    --run-id tc09
 ```
 
 **Verify** — `etl_log` shows FAILED → later SUCCESS for the same `run_id`;

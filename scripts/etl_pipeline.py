@@ -1,5 +1,5 @@
 """
-capstone/etl_pipeline.py · Capstone ETL in pure Python (pandas) · 11 steps for Airflow
+scripts/etl_pipeline.py · Capstone ETL in pure Python (pandas) · 11 steps for Airflow
 ======================================================================================
 Extract the 8 Olist CSV files, transform and check them with pandas, load staging,
 then build the star schema (5 dims + 3 facts) FROM STAGING, incrementally.
@@ -29,12 +29,12 @@ etl_log, dq_results and quarantine use a second connection (autocommit),
 so they are kept even when a step rolls back.
 
 Run (from the project root):
-    python capstone/etl_pipeline.py                          # all steps, one run_id
-    python capstone/etl_pipeline.py --step staging --run-id abc
-    python capstone/etl_pipeline.py --step dim_customer --run-id abc
-    python capstone/etl_pipeline.py --step fact_payments --run-id abc
-    python capstone/etl_pipeline.py --step finalize --run-id abc
-    python capstone/etl_pipeline.py --items data/corrupted/five_bad_prices.csv
+    python scripts/etl_pipeline.py                          # all steps, one run_id
+    python scripts/etl_pipeline.py --step staging --run-id abc
+    python scripts/etl_pipeline.py --step dim_customer --run-id abc
+    python scripts/etl_pipeline.py --step fact_payments --run-id abc
+    python scripts/etl_pipeline.py --step finalize --run-id abc
+    python scripts/etl_pipeline.py --items data/corrupted/five_bad_prices.csv
 The steps of one run must share the same --run-id (Airflow passes {{ run_id }}).
 Exit code 0 = success, 1 = failed (Airflow marks the task red).
 Re-running is safe: staging is delete + insert, fact rows already in dw are skipped.
